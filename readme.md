@@ -57,7 +57,7 @@ encoders = { version = "3", features = ["bekko-static-v1-slim-32k", "mrl-256", "
 - **Dimensions.** `mrl-1024` down to `mrl-32` truncates a Matryoshka-trained model to one of the widths it was trained at. Omit it for the model's native width; asking for a width a model was not trained at fails the build!
 - **Internal Type.** `int8` is the default: a quarter the size of f32, with cosine agreement against f32 above 0.999 on multi-token text (so pretty much indistinguishable in practice). `int16` is half the size of f32 and closer still, and `float32` stores the weights unquantized.
 - **`rayon`** makes `encode` parallel for large batches. This is only likely to improve performance if your workload is routinely encoding very large batches (a couple hundred or more inputs).
-- **`std`/`alloc`** (default). Turn these off (`default-features = false`) to build this crate for `no_std` environments: you can enable the `alloc` feature without `std` to re-enable batch embedding if available; `encode_single` and `encode_into` are available otherwise.
+- **`std`/`alloc`** (default). Turn these off (`default-features = false`) to build this crate for `no_std` environments: you can enable the `alloc` feature without `std` to re-enable batch embedding if available; `encode_single`, `encode_into` and `encode_batch_into` (a batch into a buffer you provide) are available otherwise.
 
 #### bekko models
 
@@ -301,13 +301,13 @@ Trained by [Erik Kaunismäki](https://github.com/ErikKaum/lattice) with Matryosh
 
 The idea behind encoders (and the crate that underpins it, [`ese`](./ese)) is simple: static embedding models are essentially lookup tables from token IDs to weights. Why not just resolve the tokens to their weights with a compile-time map? So, that's exactly what it does—with a lot of other performance-oriented tricks to boot!
 
-The first chart here shows unbatched throughput on the question half of the GooAQ dataset (~43 bytes per query), one query per call, approximating query-side search workloads:
-
-![Chart comparing throughput on queries, one per call, in bytes and approximate queries per second, on encoders vs. other methods to embed text](https://raw.githubusercontent.com/flowercomputers/encoders/refs/heads/master/.github/qps.png)
-
-The second shows batched throughput on the answer half (generally much longer inputs, ~253 bytes a piece), approximating indexing workloads:
+The first chart shows batched throughput on the answer half (longer inputs, ~253 bytes a piece), approximating indexing and corpus-side workloads:
 
 ![Chart comparing throughput on documents embedded in batches, in bytes and approximate documents per second, on encoders vs. other methods to embed text](https://raw.githubusercontent.com/flowercomputers/encoders/refs/heads/master/.github/corpus.png)
+
+The second chart shows unbatched throughput on the question half of the GooAQ dataset (~43 bytes per input, generally much shorter), one query per call, approximating query-side search workloads:
+
+![Chart comparing throughput on queries, one per call, in bytes and approximate queries per second, on encoders vs. other methods to embed text](https://raw.githubusercontent.com/flowercomputers/encoders/refs/heads/master/.github/qps.png)
 
 **Build time.** [`ese-build`](./ese-build) downloads the model, reads how it expects text to be tokenized and pooled from the model's own files, quantizes the weights, and writes them out as a perfect-hash table keyed by vocabulary entry. That table is compiled into your binary, so there is nothing to load or initialize at runtime.
 
@@ -335,7 +335,7 @@ $ uv run --project bench/py bench/py/charts.py
 
 ---
 
-<h3>Flower Computer&nbsp;&nbsp;<img src="https://www.flowercomputer.com/favicon.svg" height="18px" /> </h3>
+<h3>Flower Computer&nbsp;&nbsp;<img src="https://raw.githubusercontent.com/flowercomputers/encoders/refs/heads/master/.github/flower.svg" height="18px" /> </h3>
 
 Encoders is brought to you by the folks at [Flower Computer](https://flowercomputer.com). If you like encoders, you'll definitely like some of [our other work](https://github.com/flowercomputers) too! Keep up with what we're doing in these places:
 
