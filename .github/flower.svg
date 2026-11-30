@@ -2,7 +2,7 @@
     <style>
         path {
         transform-origin: 344px 349.6px;
-        animation: spin 90s linear infinite;
+        animation: spin 45s linear infinite;
         }
         @keyframes spin { to { transform: rotate(360deg); } }
         @media (prefers-reduced-motion: reduce) { path { animation: none; } }
