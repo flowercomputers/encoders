@@ -1,6 +1,6 @@
 [package]
 name = "encoders"
-version = "3.1.0"
+version = "3.2.0"
 edition = "2024"
 rust-version = "1.88"
 description = "The fastest way to semantically embed text inputs"
@@ -85,7 +85,7 @@ rayon = ["std", "ese/rayon"]
 tests = ["ese-build/test-data"]
 
 [dependencies]
-ese = { version = "0.4.0", path = "ese", default-features = false }
+ese = { version = "0.5.0", path = "ese", default-features = false }
 
 [build-dependencies]
-ese-build = { version = "0.4.0", path = "ese-build" }
+ese-build = { version = "0.5.0", path = "ese-build" }
