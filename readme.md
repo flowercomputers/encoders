@@ -43,7 +43,7 @@ Encoders is fast. To give you an idea of just _how_ fast, here's encoders with i
 ## Configuration and model selection
 
 > [!WARNING]
-> If you store embeddings from this crate, you should explicitly [select model, quantization, and dimension features](https://github.com/flowercomputers/encoders/blob/master/Cargo.toml#L31-L79)!
+> If you store embeddings from this crate, you should explicitly [select model, quantization, and dimension features](https://github.com/flowercomputers/encoders/blob/master/Cargo.toml#L31-L80)!
 > _**We will change the default model and features between major versions**_ as better models become available!
 
 ```toml
@@ -157,7 +157,7 @@ Static models aligned with a transformer teacher, so an index built with the tea
 <details>
 <summary><h4>MinishLab models</h4></summary>
 
-Small, quick models distilled by [MinishLab](https://github.com/MinishLab) with their [model2vec](https://github.com/MinishLab/model2vec) process: English only, licensed MIT.
+Small, quick models distilled by [MinishLab](https://github.com/MinishLab) with their [model2vec](https://github.com/MinishLab/model2vec) process: English only unless noted, licensed MIT.
 
 <table>
   <thead>
@@ -174,6 +174,12 @@ Small, quick models distilled by [MinishLab](https://github.com/MinishLab) with 
         <td align="right">256</td>
         <td>general purpose, successor to <code>potion-base-8m</code></td>
         <td align="right">7.7 / 15 / 30 MiB</td>
+    </tr>
+    <tr>
+        <td><a href="https://huggingface.co/minishlab/blink-multilingual-64M"><code>blink-multilingual-64m</code></a></td>
+        <td align="right">256</td>
+        <td>general purpose, multilingual (100+ languages)</td>
+        <td align="right">64 / 126 / 249 MiB</td>
     </tr>
     <tr>
       <td><a href="https://huggingface.co/minishlab/potion-base-2M"><code>potion-base-2m</code></a></td>

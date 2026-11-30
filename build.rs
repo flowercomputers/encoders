@@ -162,6 +162,14 @@ const CATALOG: &[ModelSpec] = &[
         multilingual: false,
     },
     ModelSpec {
+        feature: "blink-multilingual-64m",
+        repo: "minishlab/blink-multilingual-64M",
+        revision: "be0565fc0d7792f1c12ebcb8f6a3dcf399b95a86",
+        dims: &[256],
+        license: "MIT",
+        multilingual: true,
+    },
+    ModelSpec {
         feature: "nife-mxbai-embed-large-v1",
         repo: "stephantulkens/NIFE-mxbai-embed-large-v1",
         revision: "970a0151f3faeddbab5c68be38d52bbc5ea719ab",
