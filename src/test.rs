@@ -82,6 +82,35 @@ fn metadata_and_comparison_helpers() {
 }
 
 #[test]
+fn batch_into_matches_encode_single() {
+    // Enough texts to cross PARALLEL_MIN, so the rayon build goes parallel.
+    let texts: Vec<String> = (0..crate::PARALLEL_MIN * 2 + 3)
+        .map(|i| format!("text number {i} about cats, revenue and 東京"))
+        .collect();
+    // Stale contents must be overwritten, including by an empty text.
+    let mut out = vec![[f32::NAN; crate::DIMENSIONS]; texts.len() + 1];
+    let (batch, last) = out.split_at_mut(texts.len());
+    crate::encode_batch_into(&texts, batch);
+    crate::encode_batch_into(&[""], last);
+    for (t, got) in texts.iter().zip(batch.iter()) {
+        assert_eq!(got, &crate::encode_single(t), "{t:?}");
+    }
+    assert!(last[0].iter().all(|&v| v == 0.0));
+    assert_eq!(crate::encode(&texts), batch);
+    // A small batch takes the sequential path; an empty one does nothing.
+    crate::encode_batch_into(&texts[..3], &mut batch[..3]);
+    assert_eq!(batch[2], crate::encode_single(&texts[2]));
+    crate::encode_batch_into(&[] as &[&str], &mut []);
+}
+
+#[test]
+#[should_panic(expected = "one output slot is needed per input")]
+fn batch_into_rejects_mismatched_lengths() {
+    let mut out = [[0.0f32; crate::DIMENSIONS]; 1];
+    crate::encode_batch_into(&["a", "b"], &mut out);
+}
+
+#[test]
 fn empty_input_is_zero_vector() {
     assert!(crate::encode_single("").iter().all(|&v| v == 0.0));
     assert!(crate::encode_single("   \t\n").iter().all(|&v| v == 0.0));

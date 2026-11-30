@@ -25,11 +25,13 @@
 //!   `int8`.
 //! - `rayon`: [`encode`] goes parallel from [`PARALLEL_MIN`] texts.
 //! - `std` (on by default): link the standard library. Without it the crate
-//!   is `no_std`; [`encode_single`] and [`encode_into`] need no allocator,
+//!   is `no_std`; [`encode_single`], [`encode_into`] and
+//!   [`encode_batch_into`] need no allocator,
 //!   and the batch [`encode`] is only present with `alloc` (which `std`
 //!   implies).
 //!
-//! [`encode_single`], [`encode`] and [`encode_into`] produce embeddings;
+//! [`encode_single`], [`encode`], [`encode_into`] and [`encode_batch_into`]
+//! (a batch into a buffer you keep, with no allocation) produce embeddings;
 //! [`similarity`] (cosine) and [`distance`] (Euclidean) compare them;
 //! [`DIMENSIONS`] gives you the size of output vectors per input.
 

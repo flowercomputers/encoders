@@ -23,9 +23,10 @@
 //! # `no_std`
 //!
 //! The `std` feature is on by default. Without it the crate is `no_std`:
-//! [`encode_single`], [`encode_into`] and [`encode_uninit`] need no
-//! allocator (they work in fixed stack buffers, roughly 10 KB plus two
-//! embeddings' worth), and square roots come from `libm`. The batch
+//! [`encode_single`], [`encode_into`], [`encode_uninit`] and the batch
+//! [`encode_batch_into`] need no allocator (they work in fixed stack
+//! buffers, roughly 10 KB plus two embeddings' worth), and square roots come
+//! from `libm`. The batch
 //! [`encode`] returns a `Vec` and needs the `alloc` feature, which `std`
 //! implies; `rayon` implies `std`.
 
@@ -296,6 +297,121 @@ unsafe fn assume_init_vec<const D: usize>(v: Vec<MaybeUninit<[f32; D]>>) -> Vec<
     unsafe { Vec::from_raw_parts(v.as_mut_ptr() as *mut [f32; D], v.len(), v.capacity()) }
 }
 
+/// Encode a batch of texts into uninitialized caller-provided storage, one
+/// embedding per text, in parallel when the `rayon` feature is on and the
+/// batch has at least `parallel_min` items. Every slot is written.
+///
+/// # Panics
+/// If `inputs` and `out` differ in length.
+#[cfg(feature = "rayon")]
+pub fn encode_batch_uninit<E, const D: usize, L, S>(
+    params: &ModelParams<E, D>,
+    lookup: &L,
+    parallel_min: usize,
+    inputs: &[S],
+    out: &mut [MaybeUninit<[f32; D]>],
+) where
+    E: Elem,
+    L: Fn(u64) -> Option<(&'static [E; D], u8)> + Sync,
+    S: AsRef<str> + Sync,
+{
+    use rayon::prelude::*;
+    assert_eq!(
+        inputs.len(),
+        out.len(),
+        "one output slot is needed per input"
+    );
+    if inputs.len() >= parallel_min {
+        out.par_iter_mut()
+            .zip(inputs.par_iter())
+            .with_min_len(32)
+            .for_each(|(o, s)| encode_uninit(params, lookup, s.as_ref(), o));
+    } else {
+        for (o, s) in out.iter_mut().zip(inputs) {
+            encode_uninit(params, lookup, s.as_ref(), o);
+        }
+    }
+}
+
+/// Encode a batch of texts into uninitialized caller-provided storage, one
+/// embedding per text. Every slot is written. `parallel_min` is the batch
+/// size from which the `rayon` build would go parallel; unused here.
+///
+/// # Panics
+/// If `inputs` and `out` differ in length.
+#[cfg(not(feature = "rayon"))]
+pub fn encode_batch_uninit<E, const D: usize, L, S>(
+    params: &ModelParams<E, D>,
+    lookup: &L,
+    _parallel_min: usize,
+    inputs: &[S],
+    out: &mut [MaybeUninit<[f32; D]>],
+) where
+    E: Elem,
+    L: Fn(u64) -> Option<(&'static [E; D], u8)>,
+    S: AsRef<str>,
+{
+    assert_eq!(
+        inputs.len(),
+        out.len(),
+        "one output slot is needed per input"
+    );
+    for (o, s) in out.iter_mut().zip(inputs) {
+        encode_uninit(params, lookup, s.as_ref(), o);
+    }
+}
+
+/// Encode a batch of texts into caller-provided storage, one embedding per
+/// text: [`encode`] without the allocation, for a caller that keeps its
+/// output buffer between batches (or has no allocator). Parallel under the
+/// same conditions as [`encode_batch_uninit`].
+///
+/// # Panics
+/// If `inputs` and `out` differ in length.
+#[cfg(feature = "rayon")]
+pub fn encode_batch_into<E, const D: usize, L, S>(
+    params: &ModelParams<E, D>,
+    lookup: &L,
+    parallel_min: usize,
+    inputs: &[S],
+    out: &mut [[f32; D]],
+) where
+    E: Elem,
+    L: Fn(u64) -> Option<(&'static [E; D], u8)> + Sync,
+    S: AsRef<str> + Sync,
+{
+    encode_batch_uninit(params, lookup, parallel_min, inputs, as_uninit(out));
+}
+
+/// Encode a batch of texts into caller-provided storage, one embedding per
+/// text: the batch `encode` without the allocation, for a caller that keeps
+/// its output buffer between batches (or has no allocator).
+///
+/// # Panics
+/// If `inputs` and `out` differ in length.
+#[cfg(not(feature = "rayon"))]
+pub fn encode_batch_into<E, const D: usize, L, S>(
+    params: &ModelParams<E, D>,
+    lookup: &L,
+    parallel_min: usize,
+    inputs: &[S],
+    out: &mut [[f32; D]],
+) where
+    E: Elem,
+    L: Fn(u64) -> Option<(&'static [E; D], u8)>,
+    S: AsRef<str>,
+{
+    encode_batch_uninit(params, lookup, parallel_min, inputs, as_uninit(out));
+}
+
+/// Initialized embeddings viewed as storage to overwrite.
+#[inline(always)]
+fn as_uninit<const D: usize>(out: &mut [[f32; D]]) -> &mut [MaybeUninit<[f32; D]>] {
+    // SAFETY: same layout; the batch encoders only ever write whole,
+    // initialized embeddings through it.
+    unsafe { &mut *(out as *mut [[f32; D]] as *mut [MaybeUninit<[f32; D]>]) }
+}
+
 /// Encode a batch of texts, in parallel when the `rayon` feature is on and
 /// the batch has at least `parallel_min` items. Each embedding is written
 /// once, straight into the returned vector.
@@ -312,20 +428,10 @@ where
     I: IntoIterator,
     I::Item: AsRef<str> + Send + Sync,
 {
-    use rayon::prelude::*;
     let inputs: Vec<I::Item> = inputs.into_iter().collect();
     let mut out = uninit_vec::<D>(inputs.len());
-    if inputs.len() >= parallel_min {
-        out.par_iter_mut()
-            .zip(inputs.par_iter())
-            .with_min_len(32)
-            .for_each(|(o, s)| encode_uninit(params, lookup, s.as_ref(), o));
-    } else {
-        for (o, s) in out.iter_mut().zip(&inputs) {
-            encode_uninit(params, lookup, s.as_ref(), o);
-        }
-    }
-    // SAFETY: every slot was written by `encode_uninit`.
+    encode_batch_uninit(params, lookup, parallel_min, &inputs, &mut out);
+    // SAFETY: every slot was written by `encode_batch_uninit`.
     unsafe { assume_init_vec(out) }
 }
 
@@ -336,7 +442,7 @@ where
 pub fn encode<E, const D: usize, L, I>(
     params: &ModelParams<E, D>,
     lookup: &L,
-    _parallel_min: usize,
+    parallel_min: usize,
     inputs: I,
 ) -> Vec<[f32; D]>
 where
@@ -347,10 +453,8 @@ where
 {
     let inputs: Vec<I::Item> = inputs.into_iter().collect();
     let mut out = uninit_vec::<D>(inputs.len());
-    for (o, s) in out.iter_mut().zip(&inputs) {
-        encode_uninit(params, lookup, s.as_ref(), o);
-    }
-    // SAFETY: every slot was written by `encode_uninit`.
+    encode_batch_uninit(params, lookup, parallel_min, &inputs, &mut out);
+    // SAFETY: every slot was written by `encode_batch_uninit`.
     unsafe { assume_init_vec(out) }
 }
 
@@ -364,6 +468,8 @@ where
 /// - `pub const DIMENSIONS: usize`;
 /// - `pub fn encode_single(impl AsRef<str>) -> [f32; DIMENSIONS]`;
 /// - `pub fn encode_into(impl AsRef<str>, &mut [f32; DIMENSIONS])`;
+/// - `pub fn encode_batch_into(&[impl AsRef<str> + Sync], &mut [[f32; DIMENSIONS]])`,
+///   parallel like `encode`;
 /// - `pub fn encode(impl IntoIterator<Item: AsRef<str> + Send + Sync>) -> Vec<[f32; DIMENSIONS]>`
 ///   (only with the `alloc` feature of `ese`, which `std` implies);
 /// - `pub const PARALLEL_MIN: usize`, the batch size from which `encode` goes
@@ -509,6 +615,21 @@ macro_rules! include_model {
         /// Batches of at least this many texts are encoded in parallel when
         /// the `rayon` feature of `ese` is on.
         pub const PARALLEL_MIN: usize = model::PARALLEL_MIN;
+
+        /// Encode a batch of texts into caller-provided storage, one
+        /// embedding per text. Nothing is allocated, so a buffer kept between
+        /// batches is only paid for once. With the `rayon` feature of `ese`
+        /// enabled, batches of [`PARALLEL_MIN`] or more are processed in
+        /// parallel.
+        ///
+        /// # Panics
+        /// If `inputs` and `out` differ in length.
+        pub fn encode_batch_into(
+            inputs: &[impl AsRef<str> + Sync],
+            out: &mut [[f32; DIMENSIONS]],
+        ) {
+            $crate::encode_batch_into(&model::PARAMS, &model::lookup_hash, PARALLEL_MIN, inputs, out)
+        }
 
         $crate::__if_alloc! {
             /// Encode a batch of texts. With the `rayon` feature of `ese` enabled,
