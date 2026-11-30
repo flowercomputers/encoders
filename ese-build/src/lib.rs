@@ -26,11 +26,14 @@
 //! | drop `[UNK]` before pooling | `config.json` says `model_type: model2vec` |
 //! | embedding tensor | `embedding.weight`, `embeddings`, `0`, or the only 2-D tensor |
 //! | vocabulary quantization | optional `mapping` and `weights` tensors |
-//! | normalizer flags, subword prefix, max word length, unk token | `tokenizer.json` |
+//! | normalizer flags, subword prefix, max word length, unk token, added tokens | `tokenizer.json` |
 //!
 //! Only the BERT family (`BertNormalizer` + `BertPreTokenizer` + `WordPiece`)
-//! is supported at runtime today. Other tokenizers fail the build with a
-//! message naming what was found.
+//! is supported at runtime today, with two extensions some multilingual
+//! models use: a `FixedLength` pre-tokenizer after `BertPreTokenizer`, and
+//! added tokens that are not special but are matched on the raw input
+//! (`normalized: false`). Other tokenizers fail the build with a message
+//! naming what was found.
 
 use std::{
     fmt, fs,
@@ -326,9 +329,10 @@ impl Builder {
         }
         let rows = materialize(base, mapping, weights, &spec)?;
 
-        let keys: Vec<&[u8]> = spec.vocab.iter().map(|(t, _)| t.as_bytes()).collect();
+        let entries = spec.keys();
+        let keys: Vec<&[u8]> = entries.iter().map(|(k, _)| k.as_slice()).collect();
         let phf = phf::build(&keys)?;
-        let entry_row: Vec<usize> = spec.vocab.iter().map(|(_, id)| *id).collect();
+        let entry_row: Vec<usize> = entries.iter().map(|(_, id)| *id).collect();
 
         let (model_id, revision) = match &self.source {
             Source::Hub { repo, revision } => (repo.clone(), revision.clone()),
@@ -381,7 +385,7 @@ impl Builder {
             revision,
             framework: layout.framework,
             tokenizer: spec.family,
-            vocab_size: spec.vocab.len(),
+            vocab_size: spec.num_ids(),
             native_dims,
             dims,
             quant: self.quant,
@@ -449,6 +453,8 @@ pub struct Summary {
     /// `sentence-transformers` or `model2vec`, as detected.
     pub framework: &'static str,
     pub tokenizer: TokenizerFamily,
+    /// Token ids, and so embedding rows: the vocabulary plus any added
+    /// tokens outside it.
     pub vocab_size: usize,
     /// Width of the stored embeddings before truncation.
     pub native_dims: usize,
@@ -622,8 +628,8 @@ fn materialize(
     weights: Option<Vec<f32>>,
     spec: &tokenizer::Spec,
 ) -> Result<Vec<Vec<f32>>, Error> {
-    let n = spec.vocab.len();
-    for (tok, id) in &spec.vocab {
+    let n = spec.num_ids();
+    for (tok, id) in spec.vocab.iter().chain(&spec.added) {
         if *id >= n {
             return Err(Error::Invalid(format!(
                 "token {tok:?} has id {id} but the vocabulary only has {n} entries; ids must be contiguous"

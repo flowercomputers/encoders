@@ -4,7 +4,14 @@
 //! Special added tokens are handled the way `tokenizers` does: matched
 //! literally on the raw input before any normalization (so `[SEP]` matches
 //! and `[sep]` does not), each becoming one token regardless of
-//! `add_special_tokens`.
+//! `add_special_tokens`. Added tokens that are not special but are also
+//! matched on the raw input (`normalized: false`; a multilingual model may
+//! carry tens of thousands of CJK words this way) are found the same way,
+//! leftmost-longest, through the model's lookup table (see [`AddedTokens`]).
+//!
+//! A `FixedLength` pre-tokenizer after `BertPreTokenizer` cuts every word
+//! into pieces of a fixed number of characters; with it no word is ever
+//! overlong (see `TokenizerConfig::chunk_len`).
 //!
 //! ASCII is classified and lowercased 64 bytes at a time with comparisons
 //! that LLVM vectorizes, and its words are found from bitmasks and handed
@@ -31,6 +38,53 @@ pub enum WordKind {
     Overlong,
     /// A special token matched literally on the raw input: one exact lookup.
     Literal,
+    /// A non-special added token matched literally on the raw input. `hash`
+    /// is its key hash in the added-token namespace
+    /// ([`phf::hash_added`]), which [`WordSink::has_added`] has confirmed.
+    Added,
+}
+
+/// Non-special added tokens matched literally on the raw input, before
+/// normalization, like special tokens. There can be tens of thousands, so
+/// they are not listed: each is a key of the model's lookup table, in a
+/// namespace no normalized word can collide with ([`phf::hash_added`]), and
+/// a candidate is confirmed by probing the table ([`WordSink::has_added`]).
+/// This struct only bounds the candidates worth probing.
+#[derive(Clone, Copy, Debug)]
+pub struct AddedTokens {
+    /// Bytes in the longest token; 0 when the model has none. At most
+    /// [`AddedTokens::MAX_BYTES`].
+    pub max_bytes: usize,
+    /// Bit `n` is set when some token is `n` bytes long.
+    pub len_mask: u64,
+    /// Bit `c - first_lo` of `first_bits` is set when some token starts
+    /// with the character `c`.
+    pub first_lo: u32,
+    pub first_bits: &'static [u64],
+}
+
+impl AddedTokens {
+    /// Longest added token the runtime can match, in bytes (one bit of
+    /// [`AddedTokens::len_mask`] per length).
+    pub const MAX_BYTES: usize = 63;
+
+    /// A model without such tokens.
+    pub const NONE: Self = Self {
+        max_bytes: 0,
+        len_mask: 0,
+        first_lo: 0,
+        first_bits: &[],
+    };
+
+    /// Whether some token starts with `ch`.
+    #[inline(always)]
+    fn starts_with(&self, ch: char) -> bool {
+        let d = (ch as u32).wrapping_sub(self.first_lo) as usize;
+        match self.first_bits.get(d / 64) {
+            Some(w) => (w >> (d % 64)) & 1 != 0,
+            None => false,
+        }
+    }
 }
 
 /// Pop the first token from block bitmasks: `starts` has a bit at every
@@ -49,6 +103,13 @@ pub trait WordSink {
     /// One pre-token; `hash` is its key hash (`phf::hash_key`; 0 for a
     /// literal special token or an overlong word).
     fn word(&mut self, word: &str, kind: WordKind, hash: u64);
+
+    /// Whether `hash` ([`phf::hash_added`]) is the key of an added token.
+    /// Only called for a model with [`AddedTokens`]; the default knows none.
+    #[inline(always)]
+    fn has_added(&mut self, _hash: u64) -> bool {
+        false
+    }
 
     /// Consecutive pre-tokens from one block, given as bitmasks over `text`
     /// (see [`next_token`]); all ASCII, each at most `BLOCK` bytes. A token
@@ -103,48 +164,72 @@ struct WordBuf {
     buf: [u8; WORD_BUF + 8],
     len: usize,
     chars: usize,
+    /// Most characters one word may hold: `chunk_len` when `split`,
+    /// `max_word_len` otherwise.
     max_chars: usize,
+    /// `FixedLength`: a word that reaches `max_chars` is handed on and a new
+    /// one begins, instead of the whole word becoming overlong.
+    split: bool,
     overlong: bool,
 }
 
 impl WordBuf {
-    #[cfg(test)]
+    #[inline(always)]
     fn new(cfg: &TokenizerConfig) -> Self {
+        let split = cfg.chunk_len != 0;
         WordBuf {
             buf: [0; WORD_BUF + 8],
             len: 0,
             chars: 0,
-            max_chars: cfg.max_word_len,
+            max_chars: if split {
+                cfg.chunk_len
+            } else {
+                cfg.max_word_len
+            },
+            split,
             overlong: false,
         }
     }
 
+    /// The word cannot take another `n` bytes. When splitting, a full word
+    /// is handed to `f` and the caller goes on with an empty one (`true`);
+    /// otherwise the word is overlong (`false`).
+    #[cold]
+    #[inline(never)]
+    fn overflow<F: WordSink>(&mut self, n: usize, f: &mut F) -> bool {
+        if self.split && self.chars == self.max_chars && n <= WORD_BUF {
+            self.flush(f);
+            true
+        } else {
+            self.overlong = true;
+            false
+        }
+    }
+
     #[inline(always)]
-    fn push(&mut self, ch: char) {
+    fn push<F: WordSink>(&mut self, ch: char, f: &mut F) {
         if self.overlong {
             return;
         }
-        self.chars += 1;
         let n = ch.len_utf8();
-        if self.chars > self.max_chars || self.len + n > WORD_BUF {
-            self.overlong = true;
+        if (self.chars >= self.max_chars || self.len + n > WORD_BUF) && !self.overflow(n, f) {
             return;
         }
+        self.chars += 1;
         ch.encode_utf8(&mut self.buf[self.len..]);
         self.len += n;
     }
 
     /// Push one ASCII byte that is already normalized.
     #[inline(always)]
-    fn push_ascii(&mut self, b: u8) {
+    fn push_ascii<F: WordSink>(&mut self, b: u8, f: &mut F) {
         if self.overlong {
             return;
         }
-        self.chars += 1;
-        if self.chars > self.max_chars || self.len >= WORD_BUF {
-            self.overlong = true;
+        if (self.chars >= self.max_chars || self.len >= WORD_BUF) && !self.overflow(1, f) {
             return;
         }
+        self.chars += 1;
         self.buf[self.len] = b;
         self.len += 1;
     }
@@ -155,12 +240,17 @@ impl WordBuf {
     /// whole eight-byte chunks (a variable-length copy becomes a `memcpy`
     /// call), so `src` must extend to the next multiple of eight past `n`.
     #[inline(always)]
-    fn push_run(&mut self, src: &[u8], n: usize) {
+    fn push_run<F: WordSink>(&mut self, src: &[u8], n: usize, f: &mut F) {
         if self.overlong {
             return;
         }
         if self.chars + n > self.max_chars || self.len + n > WORD_BUF {
-            self.overlong = true;
+            if self.split {
+                // The run crosses a piece boundary: byte by byte.
+                self.push_run_split(src, n, f);
+            } else {
+                self.overlong = true;
+            }
             return;
         }
         self.chars += n;
@@ -171,6 +261,14 @@ impl WordBuf {
             self.buf[self.len + k..self.len + k + 8].copy_from_slice(&chunk);
         }
         self.len += n;
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn push_run_split<F: WordSink>(&mut self, src: &[u8], n: usize, f: &mut F) {
+        for &b in &src[..n] {
+            self.push_ascii(b, f);
+        }
     }
 
     #[inline(always)]
@@ -204,7 +302,8 @@ impl WordBuf {
 #[derive(Debug)]
 pub struct AsciiTable {
     /// Per input byte: one of the `CLASS_*` codes, or'd with
-    /// `SPECIAL_START` if a special token begins with that byte.
+    /// `SPECIAL_START` if a special token begins with that byte and
+    /// `ADDED_START` if an [`AddedTokens`] token does.
     class: [u8; 256],
     /// Per ASCII byte: the normalized byte to store for a word character.
     lower: [u8; 128],
@@ -213,14 +312,18 @@ pub struct AsciiTable {
     /// (which vectorize) instead of loading from `class`.
     clean_text: bool,
     lowercase: bool,
-    /// Distinct first bytes of the special tokens, padded with `0xFF` (never
-    /// a fast-path byte). If there are more than fit, `special_first_overflow`
-    /// is set and the classifier consults `class` instead.
+    /// Distinct ASCII first bytes of the special and added tokens, padded
+    /// with `0xFF` (never a fast-path byte). If there are more than fit,
+    /// `special_first_overflow` is set and the classifier consults `class`
+    /// instead. Non-ASCII first bytes need no slot: every non-ASCII byte
+    /// already takes the per-character path.
     special_first: [u8; SPECIAL_FIRSTS],
+    nfirst: usize,
     special_first_overflow: bool,
 }
 
-/// Distinct special-token first bytes the block classifier compares against.
+/// Distinct ASCII first bytes of literal tokens the block classifier
+/// compares against.
 const SPECIAL_FIRSTS: usize = 4;
 
 const CLASS_WORD: u8 = 0;
@@ -228,8 +331,11 @@ const CLASS_SPACE: u8 = 1;
 const CLASS_PUNCT: u8 = 2;
 const CLASS_DROP: u8 = 3;
 const CLASS_NON_ASCII: u8 = 4;
-const CLASS_MASK: u8 = 0x7F;
+const CLASS_MASK: u8 = 0x0F;
 const SPECIAL_START: u8 = 0x80;
+const ADDED_START: u8 = 0x40;
+/// A token matched literally on the raw input may begin with this byte.
+const LITERAL_START: u8 = SPECIAL_START | ADDED_START;
 
 impl AsciiTable {
     /// The table for a normalizer with these flags and special tokens. It
@@ -265,40 +371,58 @@ impl AsciiTable {
             lower[b] = if lowercase { c.to_ascii_lowercase() } else { c };
             b += 1;
         }
-        let mut special_first = [0xFF; SPECIAL_FIRSTS];
-        let mut nfirst = 0;
-        let mut special_first_overflow = false;
-        let mut t = 0;
-        while t < special_tokens.len() {
-            let bytes = special_tokens[t].as_bytes();
-            if !bytes.is_empty() {
-                let b0 = bytes[0];
-                class[b0 as usize] |= SPECIAL_START;
-                let mut seen = false;
-                let mut k = 0;
-                while k < nfirst {
-                    seen |= special_first[k] == b0;
-                    k += 1;
-                }
-                if !seen {
-                    if nfirst < SPECIAL_FIRSTS {
-                        special_first[nfirst] = b0;
-                        nfirst += 1;
-                    } else {
-                        special_first_overflow = true;
-                    }
-                }
-            }
-            t += 1;
-        }
-        Self {
+        let mut tab = Self {
             class,
             lower,
             clean_text,
             lowercase,
-            special_first,
-            special_first_overflow,
+            special_first: [0xFF; SPECIAL_FIRSTS],
+            nfirst: 0,
+            special_first_overflow: false,
+        };
+        let mut t = 0;
+        while t < special_tokens.len() {
+            let bytes = special_tokens[t].as_bytes();
+            if !bytes.is_empty() {
+                tab = tab.literal_start(bytes[0], SPECIAL_START);
+            }
+            t += 1;
         }
+        tab
+    }
+
+    /// Also send the bytes that begin an [`AddedTokens`] token (their
+    /// distinct first bytes) to the per-character path.
+    pub const fn with_added_first_bytes(mut self, first_bytes: &[u8]) -> Self {
+        let mut t = 0;
+        while t < first_bytes.len() {
+            self = self.literal_start(first_bytes[t], ADDED_START);
+            t += 1;
+        }
+        self
+    }
+
+    /// Mark `b0` as the first byte of a literal token of kind `flag`.
+    const fn literal_start(mut self, b0: u8, flag: u8) -> Self {
+        self.class[b0 as usize] |= flag;
+        if b0 >= 0x80 {
+            return self;
+        }
+        let mut seen = false;
+        let mut k = 0;
+        while k < self.nfirst {
+            seen |= self.special_first[k] == b0;
+            k += 1;
+        }
+        if !seen {
+            if self.nfirst < SPECIAL_FIRSTS {
+                self.special_first[self.nfirst] = b0;
+                self.nfirst += 1;
+            } else {
+                self.special_first_overflow = true;
+            }
+        }
+        self
     }
 }
 
@@ -377,7 +501,7 @@ fn classify(tab: &AsciiTable, b: &[u8; BLOCK], low: &mut [u8; BLOCK + 8]) -> Mas
     };
     if tab.special_first_overflow {
         for (j, &c) in b.iter().enumerate() {
-            if tab.class[c as usize] & SPECIAL_START != 0 {
+            if tab.class[c as usize] & LITERAL_START != 0 {
                 m.slow |= 1 << j;
                 m.word &= !(1 << j);
                 m.punct &= !(1 << j);
@@ -419,7 +543,7 @@ fn fast_segment<F: WordSink>(
     // A word byte at `p` continues the pending word: finish it through `w`.
     if w.pending() {
         let (s, e) = next_token(&mut start, end);
-        w.push_run(&low[s..], e - s + 1);
+        w.push_run(&low[s..], e - s + 1, f);
         if e == last && !at_end {
             return;
         }
@@ -439,7 +563,7 @@ fn fast_segment<F: WordSink>(
         f.block_words(low, start, end, w.max_chars);
     }
     if let Some(s) = tail {
-        w.push_run(&low[s..], last - s + 1);
+        w.push_run(&low[s..], last - s + 1, f);
     }
 }
 
@@ -458,13 +582,7 @@ fn fast_segment<F: WordSink>(
 /// block's masks are reused from the next position.
 #[inline]
 pub fn for_each_word<F: WordSink>(cfg: &TokenizerConfig, input: &str, mut f: F) {
-    let mut word_buf = WordBuf {
-        buf: [0; WORD_BUF + 8],
-        len: 0,
-        chars: 0,
-        max_chars: cfg.max_word_len,
-        overlong: false,
-    };
+    let mut word_buf = WordBuf::new(cfg);
     let w = &mut word_buf;
     let tab = cfg.ascii;
     let bytes = input.as_bytes();
@@ -526,20 +644,34 @@ fn scalar_step<F: WordSink>(
     let bytes = input.as_bytes();
     let b = bytes[i];
     let class = tab.class[b as usize];
-    if class & SPECIAL_START != 0
-        && let Some(t) = cfg
-            .special_tokens
-            .iter()
-            .filter(|t| bytes[i..].starts_with(t.as_bytes()))
-            .max_by_key(|t| t.len())
-    {
-        w.flush(f);
-        f.word(t, WordKind::Literal, 0);
-        return i + t.len();
+    if class & LITERAL_START != 0 {
+        // Leftmost-longest over both kinds of literal token, as `tokenizers`
+        // matches them with one automaton.
+        let special = if class & SPECIAL_START != 0 {
+            cfg.special_tokens
+                .iter()
+                .filter(|t| bytes[i..].starts_with(t.as_bytes()))
+                .max_by_key(|t| t.len())
+        } else {
+            None
+        };
+        if class & ADDED_START != 0
+            && let Some((len, hash)) =
+                match_added(&cfg.added, input, i, special.map_or(0, |t| t.len()), f)
+        {
+            w.flush(f);
+            f.word(&input[i..i + len], WordKind::Added, hash);
+            return i + len;
+        }
+        if let Some(t) = special {
+            w.flush(f);
+            f.word(t, WordKind::Literal, 0);
+            return i + t.len();
+        }
     }
     match class & CLASS_MASK {
         CLASS_WORD => {
-            w.push_ascii(tab.lower[b as usize]);
+            w.push_ascii(tab.lower[b as usize], f);
             i + 1
         }
         CLASS_SPACE => {
@@ -581,6 +713,49 @@ fn scalar_step<F: WordSink>(
     }
 }
 
+/// The longest added token starting at byte `i` of `input` and longer than
+/// `longer_than` bytes: its length and key hash. One pass over the bytes
+/// gives the hash of every candidate length ([`phf::Hasher`]); the lengths
+/// some token has are then probed longest first.
+#[inline(never)]
+fn match_added<F: WordSink>(
+    added: &AddedTokens,
+    input: &str,
+    i: usize,
+    longer_than: usize,
+    f: &mut F,
+) -> Option<(usize, u64)> {
+    // SAFETY: `i` is on a char boundary and inside the input (see
+    // `scalar_step`).
+    let rest = unsafe { input.get_unchecked(i..) };
+    if !added.starts_with(rest.chars().next()?) {
+        return None;
+    }
+    let bytes = rest.as_bytes();
+    let n = bytes.len().min(added.max_bytes).min(AddedTokens::MAX_BYTES);
+    let mut hashes = [0u64; AddedTokens::MAX_BYTES + 1];
+    let mut hs = phf::ADDED_HASHER;
+    for (k, &b) in bytes[..n].iter().enumerate() {
+        hs = hs.push(b);
+        if (added.len_mask >> (k + 1)) & 1 != 0 {
+            hashes[k + 1] = hs.hash();
+        }
+    }
+    let mut len = n;
+    while len > longer_than {
+        // A token is whole characters, so a real match ends on a boundary;
+        // checking keeps a chance hash match from splitting a character.
+        if (added.len_mask >> len) & 1 != 0
+            && rest.is_char_boundary(len)
+            && f.has_added(hashes[len])
+        {
+            return Some((len, hashes[len]));
+        }
+        len -= 1;
+    }
+    None
+}
+
 /// Accent stripping and lowercasing of one non-ASCII character, each gated
 /// by its flag, then BertPreTokenizer on every resulting character.
 #[inline(always)]
@@ -618,7 +793,7 @@ fn emit<F: WordSink>(ch: char, w: &mut WordBuf, f: &mut F) {
         let piece = ch.encode_utf8(&mut tmp);
         f.word(piece, WordKind::Normal, phf::hash_key(piece.as_bytes()));
     } else {
-        w.push(ch);
+        w.push(ch, f);
     }
 }
 
@@ -638,6 +813,8 @@ mod tests {
         special_tokens: SPECIALS,
         unk_token: "[UNK]",
         ascii: &AsciiTable::new(true, true, SPECIALS),
+        chunk_len: 0,
+        added: AddedTokens::NONE,
     };
 
     fn words(cfg: &TokenizerConfig, s: &str) -> Vec<(String, WordKind)> {
@@ -842,7 +1019,11 @@ mod tests {
             },
             ..BERT
         };
-        let cfgs = [&BERT, &small, &flags_off];
+        let chunked = TokenizerConfig {
+            chunk_len: BLOCK,
+            ..BERT
+        };
+        let cfgs = [&BERT, &small, &flags_off, &chunked];
         let mut rng = 0x9E3779B97F4A7C15u64;
         let mut next = || {
             rng ^= rng << 13;
@@ -871,5 +1052,197 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn fixed_length_cuts_long_words_into_pieces() {
+        let cfg = TokenizerConfig {
+            chunk_len: BLOCK,
+            ..BERT
+        };
+        let n = |s: String| (s, WordKind::Normal);
+        // No word is overlong: 150 characters are pieces of 64, 64 and 22.
+        let long = "a".repeat(150);
+        assert_eq!(
+            words(&cfg, &format!("ok {long} ok")),
+            [
+                n("ok".into()),
+                n("a".repeat(64)),
+                n("a".repeat(64)),
+                n("a".repeat(22)),
+                n("ok".into())
+            ]
+        );
+        // Exactly one piece's worth is one word, one more starts a second.
+        assert_eq!(words(&cfg, &"b".repeat(64)), [n("b".repeat(64))]);
+        assert_eq!(
+            words(&cfg, &"b".repeat(65)),
+            [n("b".repeat(64)), n("b".into())]
+        );
+        // Pieces are counted in normalized characters, not bytes, and a
+        // piece boundary can fall in a non-ASCII run or between the two.
+        let mixed = format!("{}{}", "x".repeat(60), "É".repeat(70));
+        assert_eq!(
+            words(&cfg, &mixed),
+            [
+                n(format!("{}{}", "x".repeat(60), "e".repeat(4))),
+                n("e".repeat(64)),
+                n("e".repeat(2))
+            ]
+        );
+        // Punctuation still ends a word, so the count restarts after it.
+        let split = format!("{}-{}", "c".repeat(64), "c".repeat(64));
+        assert_eq!(
+            words(&cfg, &split),
+            [n("c".repeat(64)), n("-".into()), n("c".repeat(64))]
+        );
+        for s in [long.as_str(), mixed.as_str(), split.as_str()] {
+            assert_eq!(block_words(&cfg, s), reference_words(&cfg, s), "{s:?}");
+        }
+    }
+
+    /// A sink that knows a set of added tokens, as the model's table would.
+    struct WithAdded<'a> {
+        known: &'a [u64],
+        out: &'a mut Vec<(String, WordKind)>,
+    }
+
+    impl WordSink for WithAdded<'_> {
+        fn word(&mut self, word: &str, kind: WordKind, hash: u64) {
+            match kind {
+                WordKind::Normal => assert_eq!(hash, phf::hash_key(word.as_bytes()), "{word:?}"),
+                WordKind::Added => assert_eq!(hash, phf::hash_added(word.as_bytes()), "{word:?}"),
+                _ => {}
+            }
+            self.out.push((word.to_string(), kind));
+        }
+
+        fn has_added(&mut self, hash: u64) -> bool {
+            self.known.contains(&hash)
+        }
+    }
+
+    /// A config whose added tokens are `tokens`, and the words of each input.
+    fn with_added(
+        tokens: &[&str],
+        specials: &'static [&'static str],
+    ) -> impl Fn(&str) -> Vec<(String, WordKind)> {
+        let lo = tokens
+            .iter()
+            .map(|t| t.chars().next().unwrap() as u32)
+            .min()
+            .unwrap();
+        let hi = tokens
+            .iter()
+            .map(|t| t.chars().next().unwrap() as u32)
+            .max()
+            .unwrap();
+        let mut bits = vec![0u64; ((hi - lo) / 64 + 1) as usize];
+        let mut len_mask = 0u64;
+        let mut firsts: Vec<u8> = Vec::new();
+        for t in tokens {
+            let d = t.chars().next().unwrap() as u32 - lo;
+            bits[(d / 64) as usize] |= 1 << (d % 64);
+            len_mask |= 1 << t.len();
+            if !firsts.contains(&t.as_bytes()[0]) {
+                firsts.push(t.as_bytes()[0]);
+            }
+        }
+        let added = AddedTokens {
+            max_bytes: tokens.iter().map(|t| t.len()).max().unwrap(),
+            len_mask,
+            first_lo: lo,
+            first_bits: Box::leak(bits.into_boxed_slice()),
+        };
+        let ascii: &'static AsciiTable = Box::leak(Box::new(
+            AsciiTable::new(true, true, specials).with_added_first_bytes(&firsts),
+        ));
+        let cfg = TokenizerConfig {
+            special_tokens: specials,
+            ascii,
+            added,
+            ..BERT
+        };
+        let known: Vec<u64> = tokens
+            .iter()
+            .map(|t| phf::hash_added(t.as_bytes()))
+            .collect();
+        move |s: &str| {
+            let mut block = Vec::new();
+            let sink = WithAdded {
+                known: &known,
+                out: &mut block,
+            };
+            for_each_word(&cfg, s, sink);
+            // The per-character path alone must agree.
+            let mut scalar = Vec::new();
+            let mut sink = WithAdded {
+                known: &known,
+                out: &mut scalar,
+            };
+            let w = &mut WordBuf::new(&cfg);
+            let mut i = 0;
+            while i < s.len() {
+                i = scalar_step(&cfg, s, i, w, &mut sink);
+            }
+            w.flush(&mut sink);
+            assert_eq!(block, scalar, "{s:?}");
+            block
+        }
+    }
+
+    #[test]
+    fn added_tokens_match_leftmost_longest_on_raw_text() {
+        let words = with_added(&["一个", "一个人", "カレー", "下がり"], SPECIALS);
+        let a = |t: &str| (t.to_string(), WordKind::Added);
+        let n = |t: &str| (t.to_string(), WordKind::Normal);
+        // The longest token at a position wins; what follows starts afresh.
+        assert_eq!(words("一个人们"), [a("一个人"), n("们")]);
+        assert_eq!(words("一个们"), [a("一个"), n("们")]);
+        // Without a match the characters are ordinary text.
+        assert_eq!(words("一们个"), [n("一"), n("们"), n("个")]);
+        assert_eq!(words("一"), [n("一")]);
+        // A token ends the word before it, and none continues across it.
+        assert_eq!(words("abc一个def"), [n("abc"), a("一个"), n("def")]);
+        // Kana are not CJK-padded: an unmatched run is one word, and a match
+        // inside a run splits it. Matching is on the raw text; only the
+        // text around a token is normalized (here accent-stripped).
+        assert_eq!(words("カレ"), [n("カレ")]);
+        assert_eq!(
+            words("食べカレーです"),
+            [n("食"), n("へ"), a("カレー"), n("てす")]
+        );
+        assert_eq!(words("下がりカレー"), [a("下がり"), a("カレー")]);
+        // Leftmost first: "个人" is not a token, so nothing is skipped to
+        // reach a later match.
+        assert_eq!(words("个一个"), [n("个"), a("一个")]);
+        // Special tokens still match, in text that has both kinds.
+        assert_eq!(
+            words("[CLS]一个[SEP]"),
+            [
+                ("[CLS]".into(), WordKind::Literal),
+                a("一个"),
+                ("[SEP]".into(), WordKind::Literal)
+            ]
+        );
+        // A token that would run past the end of the input does not match.
+        assert_eq!(words("x 一"), [n("x"), n("一")]);
+    }
+
+    #[test]
+    fn longest_literal_wins_between_special_and_added() {
+        // Both kinds can begin with the same byte.
+        static SP: &[&str] = &["<a>"];
+        let words = with_added(&["<a>b", "<"], SP);
+        let a = |t: &str| (t.to_string(), WordKind::Added);
+        assert_eq!(words("<a>b"), [a("<a>b")]);
+        assert_eq!(
+            words("<a>c"),
+            [
+                ("<a>".into(), WordKind::Literal),
+                ("c".into(), WordKind::Normal)
+            ]
+        );
+        assert_eq!(words("<x"), [a("<"), ("x".into(), WordKind::Normal)]);
     }
 }

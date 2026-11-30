@@ -10,7 +10,12 @@ use crate::{Error, Quant, emit::QuantInfo};
 /// Inputs chosen to exercise each policy: normalization, accents, CJK
 /// padding, punctuation splitting, over-long words, all-unknown text, empty
 /// text and literal special tokens (matched as single added tokens, which
-/// the runtime mirrors; `[sep]` in lowercase must not match).
+/// the runtime mirrors; `[sep]` in lowercase must not match). The CJK and
+/// kana lines are common words that a model with its own added tokens
+/// (matched on the raw text) is likely to hold, next to text it will not,
+/// and the last ones are words long enough for a `FixedLength`
+/// pre-tokenizer to cut: ASCII across block boundaries, exactly at and one
+/// past 100 characters, and non-ASCII.
 const INPUTS: &[&str] = &[
     "Hello world",
     "The quick brown fox jumps over the lazy dog",
@@ -37,6 +42,17 @@ const INPUTS: &[&str] = &[
     "x[UNK]y and a [MASK] token [PAD]",
     "[sep] [ CLS ] [UNK",
     "co\u{AD}operate zero\u{200B}width fam\u{200D}ily \u{FEFF}bom \u{E000}private",
+    "一个人可以使用什么",
+    "我们今天在北京大学学习中文和现实主义文学",
+    "日本の東京でカレーを食べました、とても美味しかったです。",
+    "カレーライス カレ ー コンピューターとインターネット",
+    "abc一个def 日本language 中国2024年",
+    "一 个 一个 个一 一一个个",
+    "한국어 텍스트와 ภาษาไทย и русский текст",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab",
+    "theworldisfullofwonderfulthingsandpeoplewholiketoreadverylongwordswithoutanyspacesbetweenthematallwhichisratherunusualbutdoeshappeninurlsandhashtagsandidentifiersandsometimesinbase64blobsortextthatwaspastedwronglyfromsomewhereelse end",
+    "ÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉÉхорошохорошохорошо",
 ];
 
 #[allow(clippy::too_many_arguments)]

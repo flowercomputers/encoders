@@ -338,3 +338,154 @@ fn missing_files_are_reported() {
         other => panic!("expected MissingFile, got {other:?}"),
     }
 }
+
+/// `wordpiece_tokenizer()` with its pre-tokenizer and added tokens replaced.
+fn tokenizer_with(pre_tokenizer: &str, extra_added: &str) -> String {
+    let base = wordpiece_tokenizer();
+    assert!(base.contains(r#"{"type": "BertPreTokenizer"}"#));
+    base.replacen(r#"{"type": "BertPreTokenizer"}"#, pre_tokenizer, 1)
+        .replacen(
+            r#"{"id": 1, "content": "[UNK]", "special": true}"#,
+            &format!(r#"{{"id": 1, "content": "[UNK]", "special": true}}{extra_added}"#),
+            1,
+        )
+}
+
+const BERT_THEN_FIXED: &str = r#"{"type": "Sequence", "pretokenizers": [{"type": "BertPreTokenizer"}, {"type": "FixedLength", "length": 100}]}"#;
+
+#[test]
+fn fixed_length_and_literal_added_tokens() {
+    let d = Dir::new("added");
+    // Two added words with ids past the vocabulary, each with its own row.
+    let added = format!(
+        r#", {{"id": {}, "content": "一个", "special": false, "normalized": false, "single_word": false, "lstrip": false, "rstrip": false}}, {{"id": {}, "content": "カレー", "special": false, "normalized": false}}"#,
+        VOCAB.len(),
+        VOCAB.len() + 1
+    );
+    d.write("tokenizer.json", tokenizer_with(BERT_THEN_FIXED, &added))
+        .write(
+            "model.safetensors",
+            safetensors("embeddings", VOCAB.len() + 2, &[]),
+        );
+    let s = Builder::local(&d.0).generate(&d.out()).unwrap();
+    // Rows and table slots cover the vocabulary and the added tokens.
+    assert_eq!((s.vocab_size, s.table_size), (11, 12));
+    let c = constants(&d.out());
+    assert!(c.contains("pub const VOCAB_SIZE: usize = 11;"));
+    assert!(c.contains("pub const CHUNK_LEN: usize = 100;"));
+    assert!(c.contains("pub const ADDED_TOKENS: usize = 2;"));
+    // "カレー" is 9 bytes, "一个" 6: bits 6 and 9.
+    assert!(c.contains("pub const ADDED_MAX_BYTES: usize = 9;"));
+    assert!(c.contains("pub const ADDED_LEN_MASK: u64 = 0x240;"));
+    assert!(c.contains("pub const ADDED_FIRST_BYTES: &[u8] = &[227, 228];"));
+    // First characters U+30AB and U+4E00.
+    assert!(c.contains("pub const ADDED_FIRST_LO: u32 = 0x30ab;"));
+    let bits = c
+        .lines()
+        .find(|l| l.starts_with("pub const ADDED_FIRST_BITS"))
+        .unwrap();
+    assert_eq!(bits.matches(',').count(), (0x4E00 - 0x30AB) / 64);
+    assert!(
+        bits.contains("&[1,") && bits.ends_with(&format!("{}];", 1u64 << ((0x4E00 - 0x30AB) % 64)))
+    );
+    // The special tokens are still the only listed ones.
+    assert!(c.contains(r#"pub const SPECIAL_TOKENS: &[&str] = &["[PAD]", "[UNK]"];"#));
+}
+
+#[test]
+fn plain_models_have_no_chunking_or_added_tokens() {
+    let d = Dir::new("plain");
+    d.write("tokenizer.json", wordpiece_tokenizer()).write(
+        "model.safetensors",
+        safetensors("embeddings", VOCAB.len(), &[]),
+    );
+    Builder::local(&d.0).generate(&d.out()).unwrap();
+    let c = constants(&d.out());
+    assert!(c.contains("pub const CHUNK_LEN: usize = 0;"));
+    assert!(c.contains("pub const ADDED_TOKENS: usize = 0;"));
+    assert!(c.contains("pub const ADDED_MAX_BYTES: usize = 0;"));
+    assert!(c.contains("pub const ADDED_LEN_MASK: u64 = 0x0;"));
+    assert!(c.contains("pub const ADDED_FIRST_BYTES: &[u8] = &[];"));
+    assert!(c.contains("pub const ADDED_FIRST_BITS: &[u64] = &[];"));
+}
+
+#[test]
+fn rejects_unsupported_pre_tokenizer_sequences_and_lengths() {
+    let cases = [
+        // shorter than the runtime's ASCII block
+        (
+            r#"{"type": "Sequence", "pretokenizers": [{"type": "BertPreTokenizer"}, {"type": "FixedLength", "length": 5}]}"#,
+            "length 5",
+        ),
+        // longer than max_input_chars_per_word
+        (
+            r#"{"type": "Sequence", "pretokenizers": [{"type": "BertPreTokenizer"}, {"type": "FixedLength", "length": 200}]}"#,
+            "length 200",
+        ),
+        // FixedLength first cuts the raw text, not words
+        (
+            r#"{"type": "Sequence", "pretokenizers": [{"type": "FixedLength", "length": 100}, {"type": "BertPreTokenizer"}]}"#,
+            "FixedLength + BertPreTokenizer",
+        ),
+        (
+            r#"{"type": "Sequence", "pretokenizers": [{"type": "BertPreTokenizer"}, {"type": "Digits"}]}"#,
+            "BertPreTokenizer + Digits",
+        ),
+    ];
+    for (i, (pre, needle)) in cases.iter().enumerate() {
+        let d = Dir::new(&format!("pre{i}"));
+        d.write("tokenizer.json", tokenizer_with(pre, "")).write(
+            "model.safetensors",
+            safetensors("embeddings", VOCAB.len(), &[]),
+        );
+        match Builder::local(&d.0).generate(&d.out()) {
+            Err(Error::UnsupportedTokenizer(msg)) => assert!(msg.contains(needle), "{msg}"),
+            other => panic!("case {i}: expected UnsupportedTokenizer, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn rejects_added_tokens_the_raw_match_cannot_reproduce() {
+    let n = VOCAB.len();
+    let cases = [
+        // `normalized` defaults to true for a token that is not special
+        format!(r#", {{"id": {n}, "content": "word", "special": false}}"#),
+        format!(r#", {{"id": {n}, "content": "word", "special": false, "normalized": true}}"#),
+        format!(
+            r#", {{"id": {n}, "content": "word", "special": false, "normalized": false, "single_word": true}}"#
+        ),
+        format!(
+            r#", {{"id": {n}, "content": "word", "special": false, "normalized": false, "lstrip": true}}"#
+        ),
+    ];
+    for (i, added) in cases.iter().enumerate() {
+        let d = Dir::new(&format!("badadded{i}"));
+        d.write(
+            "tokenizer.json",
+            tokenizer_with(r#"{"type": "BertPreTokenizer"}"#, added),
+        )
+        .write("model.safetensors", safetensors("embeddings", n + 1, &[]));
+        match Builder::local(&d.0).generate(&d.out()) {
+            Err(Error::UnsupportedTokenizer(msg)) => assert!(msg.contains("\"word\""), "{msg}"),
+            other => panic!("case {i}: expected UnsupportedTokenizer, got {other:?}"),
+        }
+    }
+    // Too long for one bit per byte length.
+    let d = Dir::new("longadded");
+    let long = "x".repeat(64);
+    d.write(
+        "tokenizer.json",
+        tokenizer_with(
+            r#"{"type": "BertPreTokenizer"}"#,
+            &format!(
+                r#", {{"id": {n}, "content": "{long}", "special": false, "normalized": false}}"#
+            ),
+        ),
+    )
+    .write("model.safetensors", safetensors("embeddings", n + 1, &[]));
+    match Builder::local(&d.0).generate(&d.out()) {
+        Err(Error::UnsupportedTokenizer(msg)) => assert!(msg.contains("64 bytes"), "{msg}"),
+        other => panic!("expected UnsupportedTokenizer, got {other:?}"),
+    }
+}

@@ -27,7 +27,7 @@ fn unknown<E: Elem, const D: usize>(
 /// overlong by the pre-tokenizer, becomes a single unknown token; `unk == None`
 /// means unknown tokens are dropped (model2vec semantics). A literal special
 /// token is one exact lookup, and a literal unknown token follows the same
-/// UNK policy.
+/// UNK policy. An added token is the one row `hash` names.
 ///
 /// Otherwise the hash of every candidate piece starting at one position is
 /// one pass over the bytes ([`Hasher`] yields each prefix's hash), and no
@@ -60,6 +60,14 @@ pub fn wordpiece_accumulate<E, const D: usize, L>(
                 pool.add(row, exp);
             } else {
                 unknown(pool, unk);
+            }
+            return;
+        }
+        WordKind::Added => {
+            // The pre-tokenizer only reports an added token it has found
+            // in the table.
+            if let Some((row, exp)) = lookup(hash) {
+                pool.add(row, exp);
             }
             return;
         }
@@ -214,6 +222,8 @@ mod tests {
         special_tokens: &["[UNK]"],
         unk_token: "[UNK]",
         ascii: &ASCII,
+        chunk_len: 0,
+        added: crate::pretokenizer::AddedTokens::NONE,
     };
 
     /// Token ids the `tokenizers` algorithm produces, written the naive way.

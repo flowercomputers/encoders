@@ -14,7 +14,9 @@
 //!
 //! The runtime reproduces the `BertNormalizer` + `BertPreTokenizer` +
 //! `WordPiece` pipeline of the `tokenizers` crate, including its literal
-//! matching of special added tokens typed into the input, followed by mean
+//! matching of added tokens (special ones typed into the input, and a
+//! model's own unnormalized added words) and an optional `FixedLength`
+//! step that cuts long words into pieces, followed by mean
 //! pooling with `add_special_tokens=false`, which is what both
 //! sentence-transformers' `StaticEmbedding` and model2vec do.
 //!
@@ -104,8 +106,17 @@ pub struct TokenizerConfig {
     /// The unknown token's text; a literal occurrence follows the UNK policy.
     pub unk_token: &'static str,
     /// Byte classes for the pre-tokenizer's ASCII fast path; must be built
-    /// from the same flags and special tokens as the fields above.
+    /// from the same flags and special tokens as the fields above, and with
+    /// the first bytes of `added`.
     pub ascii: &'static pretokenizer::AsciiTable,
+    /// Length of a `FixedLength` pre-tokenizer that follows
+    /// `BertPreTokenizer`: every word is cut into pieces of this many
+    /// characters, each tokenized on its own, so no word is ever overlong.
+    /// 0 when the tokenizer has none; otherwise at least
+    /// [`pretokenizer::BLOCK`] and at most `max_word_len`.
+    pub chunk_len: usize,
+    /// Added tokens that are not special and are matched on the raw input.
+    pub added: pretokenizer::AddedTokens,
 }
 
 /// Everything `encode_single` needs besides the lookup table itself.
@@ -198,6 +209,11 @@ where
             self.lookup,
             self.unk,
         );
+    }
+
+    #[inline(always)]
+    fn has_added(&mut self, hash: u64) -> bool {
+        (self.lookup)(hash).is_some()
     }
 
     /// All of a block's whole-word lookups first, in a loop with no branches
@@ -432,8 +448,19 @@ macro_rules! include_model {
                 lookup_hash($crate::phf::hash_key(key.as_bytes()))
             }
 
+            const _: () = assert!(
+                CHUNK_LEN == 0
+                    || (CHUNK_LEN >= $crate::pretokenizer::BLOCK && CHUNK_LEN <= MAX_WORD_LEN),
+                "the FixedLength pre-tokenizer's length must be between the block size and max_input_chars_per_word"
+            );
+            const _: () = assert!(
+                ADDED_MAX_BYTES <= $crate::pretokenizer::AddedTokens::MAX_BYTES,
+                "an added token is longer than the runtime can match"
+            );
+
             const ASCII: $crate::pretokenizer::AsciiTable =
-                $crate::pretokenizer::AsciiTable::new(CLEAN_TEXT, LOWERCASE, SPECIAL_TOKENS);
+                $crate::pretokenizer::AsciiTable::new(CLEAN_TEXT, LOWERCASE, SPECIAL_TOKENS)
+                    .with_added_first_bytes(ADDED_FIRST_BYTES);
 
             pub static PARAMS: $crate::ModelParams<Elem, DIMENSIONS> = $crate::ModelParams {
                 tokenizer: $crate::TokenizerConfig {
@@ -447,6 +474,13 @@ macro_rules! include_model {
                     special_tokens: SPECIAL_TOKENS,
                     unk_token: UNK_TOKEN,
                     ascii: &ASCII,
+                    chunk_len: CHUNK_LEN,
+                    added: $crate::pretokenizer::AddedTokens {
+                        max_bytes: ADDED_MAX_BYTES,
+                        len_mask: ADDED_LEN_MASK,
+                        first_lo: ADDED_FIRST_LO,
+                        first_bits: ADDED_FIRST_BITS,
+                    },
                 },
                 drop_unk: DROP_UNK,
                 normalize: NORMALIZE,

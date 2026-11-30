@@ -83,6 +83,29 @@ pub fn hash_padded(buf: &[u8], len: usize) -> u64 {
     finish(h, len)
 }
 
+/// First byte of the key of an added token that is not part of the
+/// WordPiece vocabulary: the key is this byte followed by the token's text.
+/// `0xFF` never occurs in UTF-8, so no word or piece of normalized text can
+/// have such a key.
+pub const ADDED_PREFIX: u8 = 0xFF;
+
+/// A [`Hasher`] that has consumed [`ADDED_PREFIX`]: push a token's bytes to
+/// get its added-token key hash.
+pub const ADDED_HASHER: Hasher = Hasher::with(&[ADDED_PREFIX]);
+
+/// Key hash of the added token `text`: [`hash_key`] of [`ADDED_PREFIX`]
+/// followed by `text`.
+#[inline]
+pub const fn hash_added(text: &[u8]) -> u64 {
+    let mut hs = ADDED_HASHER;
+    let mut i = 0;
+    while i < text.len() {
+        hs = hs.push(text[i]);
+        i += 1;
+    }
+    hs.hash()
+}
+
 /// Hashes of a key's prefixes, one byte at a time: after pushing `k` bytes,
 /// [`Hasher::hash`] is the [`hash_key`] of those `k` bytes.
 #[derive(Clone, Copy, Debug)]
@@ -204,6 +227,11 @@ mod tests {
             }
         }
         assert_eq!(Hasher::with(b"##ab").hash(), hash_key(b"##ab"));
+        let token = "\u{4E00}\u{4E2A}";
+        let mut key = vec![ADDED_PREFIX];
+        key.extend_from_slice(token.as_bytes());
+        assert_eq!(hash_added(token.as_bytes()), hash_key(&key));
+        assert_ne!(hash_added(token.as_bytes()), hash_key(token.as_bytes()));
     }
 
     #[test]
