@@ -301,11 +301,11 @@ Trained by [Erik Kaunismäki](https://github.com/ErikKaum/lattice) with Matryosh
 
 The idea behind encoders (and the crate that underpins it, [`ese`](./ese)) is simple: static embedding models are essentially lookup tables from token IDs to weights. Why not just resolve the tokens to their weights with a compile-time map? So, that's exactly what it does—with a lot of other performance-oriented tricks to boot!
 
-The first chart shows batched throughput on the answer half (longer inputs, ~253 bytes a piece), approximating indexing and corpus-side workloads:
+The first chart shows batched throughput on the answer half of the GooAQ dataset (longer inputs, ~253 bytes a piece), approximating indexing and corpus-side workloads:
 
 ![Chart comparing throughput on documents embedded in batches, in bytes and approximate documents per second, on encoders vs. other methods to embed text](https://raw.githubusercontent.com/flowercomputers/encoders/refs/heads/master/.github/corpus.png)
 
-The second chart shows unbatched throughput on the question half of the GooAQ dataset (~43 bytes per input, generally much shorter), one query per call, approximating query-side search workloads:
+The second chart shows unbatched throughput on the question half (~43 bytes per input, generally much shorter), one query per call, approximating query-side search workloads:
 
 ![Chart comparing throughput on queries, one per call, in bytes and approximate queries per second, on encoders vs. other methods to embed text](https://raw.githubusercontent.com/flowercomputers/encoders/refs/heads/master/.github/qps.png)
 
