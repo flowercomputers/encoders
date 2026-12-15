@@ -300,9 +300,9 @@ mod tests {
 
     #[test]
     fn u8_sums_drain_before_overflow() {
+        static ROW: [u8; 4] = [255, 0, 128, 1];
         let mut slot = MaybeUninit::uninit();
         let acc = Accumulator::<u8, 4>::init(&mut slot);
-        static ROW: [u8; 4] = [255, 0, 128, 1];
         for _ in 0..600 {
             acc.add(&ROW, 0);
         }
@@ -313,10 +313,10 @@ mod tests {
 
     #[test]
     fn odd_widths_use_the_tail_path() {
-        let mut slot = MaybeUninit::uninit();
-        let acc = Accumulator::<u8, 37>::init(&mut slot);
         static A: [u8; 37] = [1; 37];
         static B: [u8; 37] = [3; 37];
+        let mut slot = MaybeUninit::uninit();
+        let acc = Accumulator::<u8, 37>::init(&mut slot);
         acc.add(&A, 0);
         acc.add(&B, 0);
         let out = acc.finish(&[0.0; 37], &[1.0; 37], false);

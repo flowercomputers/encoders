@@ -581,6 +581,10 @@ fn fast_segment<F: WordSink>(
 /// special token) takes the per-character `scalar_step`, after which the
 /// block's masks are reused from the next position.
 #[inline]
+#[expect(
+    clippy::missing_panics_doc,
+    reason = "the only `unwrap` converts a slice of exactly BLOCK bytes"
+)]
 pub fn for_each_word<F: WordSink>(cfg: &TokenizerConfig, input: &str, mut f: F) {
     let mut word_buf = WordBuf::new(cfg);
     let w = &mut word_buf;
