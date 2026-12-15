@@ -42,6 +42,7 @@
 
 #![no_std]
 
+#[allow(clippy::unicode_not_nfc, reason = "generated NFD table data")]
 mod tables;
 
 pub use tables::{REFERENCE_CRATES, UNICODE_VERSION};
