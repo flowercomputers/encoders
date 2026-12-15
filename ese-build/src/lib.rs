@@ -276,6 +276,13 @@ impl Builder {
     }
 
     /// Fetch, detect, and write the generated files into `out_dir`.
+    ///
+    /// # Errors
+    ///
+    /// Fails if a model file cannot be fetched, read or parsed, if the model
+    /// is not a static embedding model with a tokenizer the runtime can
+    /// reproduce, if the builder settings do not fit the model, or if the
+    /// generated files cannot be written. See [`Error`].
     pub fn generate(&self, out_dir: &Path) -> Result<Summary, Error> {
         #[cfg(not(feature = "test-data"))]
         if self.test_data {

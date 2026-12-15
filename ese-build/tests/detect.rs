@@ -1,6 +1,7 @@
 //! Offline detection tests on synthetic model directories.
 
 use std::{
+    fmt::Write as _,
     fs,
     path::{Path, PathBuf},
 };
@@ -52,10 +53,12 @@ fn safetensors(name: &str, rows: usize, extra: &[(&str, &str, Vec<u8>, usize)]) 
     for (ename, dtype, bytes, len) in extra {
         let start = body.len();
         body.extend_from_slice(bytes);
-        header.push_str(&format!(
+        write!(
+            header,
             r#","{ename}":{{"dtype":"{dtype}","shape":[{len}],"data_offsets":[{start},{}]}}"#,
             body.len()
-        ));
+        )
+        .unwrap();
     }
     header.push('}');
     let mut out = (header.len() as u64).to_le_bytes().to_vec();
@@ -291,7 +294,8 @@ fn small_rows_get_exponents() {
     let c = constants(&d.out());
     assert!(c.contains("pub const UNK_EXP: u8 = 8;"), "{c}");
     assert!(c.contains("pub const ROW_EXP_MAX: u8 = 8;"));
-    assert_eq!(exps.iter().filter(|&&e| e == 8).count(), 1, "{exps:?}");
+    let boosted = exps.iter().map(|&e| usize::from(e == 8)).sum::<usize>();
+    assert_eq!(boosted, 1, "{exps:?}");
 }
 
 #[test]

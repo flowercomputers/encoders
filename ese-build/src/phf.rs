@@ -42,7 +42,7 @@ pub(crate) fn build(keys: &[&[u8]]) -> Result<Phf, Error> {
     // A failed attempt grows the table by a further 1%.
     let mut table_size = ((n as f64 / LOAD).ceil() as usize).max(n);
     loop {
-        match build_sized(keys, table_size)? {
+        match build_sized(keys, table_size) {
             Some(phf) => return Ok(phf),
             None if table_size < (1 << 40) => table_size += table_size.div_ceil(100),
             None => {
@@ -56,7 +56,7 @@ pub(crate) fn build(keys: &[&[u8]]) -> Result<Phf, Error> {
 
 /// One construction attempt; `None` if some bucket needs a seed above
 /// `u16::MAX` at this table size.
-fn build_sized(keys: &[&[u8]], table_size: usize) -> Result<Option<Phf>, Error> {
+fn build_sized(keys: &[&[u8]], table_size: usize) -> Option<Phf> {
     let n = keys.len();
     let num_buckets = n;
 
@@ -83,7 +83,7 @@ fn build_sized(keys: &[&[u8]], table_size: usize) -> Result<Option<Phf>, Error> 
             let seed = i | 1;
             i += 1;
             if seed > u32::from(u16::MAX) {
-                return Ok(None);
+                return None;
             }
             trial.clear();
             seen.clear();
@@ -106,13 +106,13 @@ fn build_sized(keys: &[&[u8]], table_size: usize) -> Result<Option<Phf>, Error> 
         }
     }
 
-    Ok(Some(Phf {
+    Some(Phf {
         table_size,
         num_buckets,
         seeds,
         slots,
         verify,
-    }))
+    })
 }
 
 #[cfg(test)]
