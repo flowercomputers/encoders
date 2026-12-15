@@ -56,6 +56,7 @@ fn fuzz_never_panics() {
 
 #[test]
 fn known_token_resolves_and_unknown_does_not() {
+    const _: () = assert!(crate::DIMENSIONS <= crate::model::NATIVE_DIMENSIONS);
     assert!(crate::model::lookup("hello").is_some());
     assert!(crate::model::lookup(crate::model::UNK_TOKEN).is_some());
     assert!(
@@ -63,7 +64,6 @@ fn known_token_resolves_and_unknown_does_not() {
             .iter()
             .all(|&d| d <= crate::model::NATIVE_DIMENSIONS)
     );
-    const _: () = assert!(crate::DIMENSIONS <= crate::model::NATIVE_DIMENSIONS);
     assert!(crate::model::lookup("definitely-not-a-token-\u{1F980}").is_none());
 }
 
