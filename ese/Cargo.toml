@@ -27,3 +27,6 @@ ese-unicode = { version = "17.0.0", path = "../ese-unicode" }
 # Only called without `std` (for `sqrtf`).
 libm = { version = "0.2", default-features = false }
 rayon = { version = "1", optional = true }
+
+[lints]
+workspace = true

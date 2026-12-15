@@ -30,3 +30,6 @@ unicode-general-category = "=1.1.0"
 [[bin]]
 name = "gen"
 required-features = ["gen"]
+
+[lints]
+workspace = true

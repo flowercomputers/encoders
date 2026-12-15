@@ -326,19 +326,15 @@ fn selected_dims(model: &ModelSpec) -> Option<usize> {
     };
     if !model.dims.contains(&dims) {
         let native = model.dims[0];
-        if dims > native {
-            panic!(
-                "encoders: mrl-{dims} requested but {} has {native} dimensions",
-                model.repo
-            );
-        }
-        if model.dims.len() == 1 {
-            panic!(
-                "encoders: mrl-{dims} requested but {} is not Matryoshka-trained and only \
-                 supports its native {native} dimensions; drop the mrl-* feature",
-                model.repo
-            );
-        }
+        assert!(dims <= native, 
+            "encoders: mrl-{dims} requested but {} has {native} dimensions",
+            model.repo
+        );
+        assert!(model.dims.len() != 1, 
+            "encoders: mrl-{dims} requested but {} is not Matryoshka-trained and only \
+             supports its native {native} dimensions; drop the mrl-* feature",
+            model.repo
+        );
         panic!(
             "encoders: mrl-{dims} requested but {} was trained at {:?}",
             model.repo, model.dims

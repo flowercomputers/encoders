@@ -19,3 +19,6 @@ doc = false
 encoders = { path = "..", features = ["rayon"] }
 numpy = "0.28.0"
 pyo3 = { version = "0", features = ["extension-module"] }
+
+[lints]
+workspace = true
