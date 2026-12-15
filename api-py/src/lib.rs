@@ -4,12 +4,12 @@ use pyo3::prelude::*;
 /// Embed a string or a list of strings. Returns a float32 array of shape
 /// `(len(texts), DIMENSIONS)`; a single string gives one row.
 #[pyfunction]
-fn encode(py: Python<'_>, texts: Py<PyAny>) -> Bound<'_, numpy::PyArray2<f32>> {
-    let texts: Vec<String> = if let Ok(s) = texts.extract::<String>(py) {
+fn encode<'py>(py: Python<'py>, texts: &Bound<'py, PyAny>) -> Bound<'py, numpy::PyArray2<f32>> {
+    let texts: Vec<String> = if let Ok(s) = texts.extract::<String>() {
         vec![s]
     } else {
         texts
-            .extract::<Vec<String>>(py)
+            .extract::<Vec<String>>()
             .expect("expected str or list of str")
     };
     let vecs = encoders::encode(texts);
