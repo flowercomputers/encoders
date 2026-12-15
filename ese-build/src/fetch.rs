@@ -32,9 +32,7 @@ impl Files {
                 })
             }
             Source::Hub { repo, revision } => {
-                let base = cache_dir
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(|| default_cache_dir(out_dir));
+                let base = cache_dir.map_or_else(|| default_cache_dir(out_dir), Path::to_path_buf);
                 let root = base
                     .join(repo.replace('/', "--"))
                     .join(revision.replace('/', "--"));
@@ -93,9 +91,7 @@ fn rerun_if_changed(path: &Path) {
 fn default_cache_dir(out_dir: &Path) -> PathBuf {
     out_dir
         .ancestors()
-        .find(|p| p.file_name().is_some_and(|f| f == "target"))
-        .map(|t| t.join("ese-cache"))
-        .unwrap_or_else(|| out_dir.join("ese-cache"))
+        .find(|p| p.file_name().is_some_and(|f| f == "target")).map_or_else(|| out_dir.join("ese-cache"), |t| t.join("ese-cache"))
 }
 
 /// Streams `url` to `path`. Returns `false` on HTTP 404.

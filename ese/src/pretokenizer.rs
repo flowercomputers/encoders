@@ -20,7 +20,7 @@
 //! token) goes through a per-character path: character classes and
 //! normalized forms come from `ese-unicode`'s precomputed table, one lookup
 //! per character, and characters collect in a fixed stack buffer until
-//! whitespace, punctuation or a CJK character ends the word. WordPiece turns
+//! whitespace, punctuation or a CJK character ends the word. `WordPiece` turns
 //! any word longer than `max_word_len` characters into a single unknown
 //! token, so a word that overflows the limit is reported as `overlong` and
 //! its remaining characters are not stored.
@@ -32,7 +32,7 @@ use crate::{TokenizerConfig, phf};
 /// How a word handed to the callback should be looked up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WordKind {
-    /// Normalized text: WordPiece applies.
+    /// Normalized text: `WordPiece` applies.
     Normal,
     /// Longer than `max_word_len` characters: a single unknown token.
     Overlong,
@@ -149,7 +149,7 @@ pub fn block_token(
 impl<F: FnMut(&str, WordKind, u64)> WordSink for F {
     #[inline(always)]
     fn word(&mut self, word: &str, kind: WordKind, hash: u64) {
-        self(word, kind, hash)
+        self(word, kind, hash);
     }
 }
 
@@ -488,11 +488,11 @@ fn classify(tab: &AsciiTable, b: &[u8; BLOCK], low: &mut [u8; BLOCK + 8]) -> Mas
         let drop = clean & ((c < 32) | (c == 127)) & !tnr;
         let special = (c == firsts[0]) | (c == firsts[1]) | (c == firsts[2]) | (c == firsts[3]);
         let is_slow = (c >= 0x80) | drop | special;
-        word[j] = 0u8.wrapping_sub(!(is_punct | space | is_slow) as u8);
-        punct[j] = 0u8.wrapping_sub((is_punct & !special) as u8);
-        slow[j] = 0u8.wrapping_sub(is_slow as u8);
+        word[j] = 0u8.wrapping_sub(u8::from(!(is_punct | space | is_slow)));
+        punct[j] = 0u8.wrapping_sub(u8::from(is_punct & !special));
+        slow[j] = 0u8.wrapping_sub(u8::from(is_slow));
         let upper = lowercase & c.is_ascii_uppercase();
-        low[j] = c | ((upper as u8) << 5);
+        low[j] = c | (u8::from(upper) << 5);
     }
     let mut m = Masks {
         word: pack64(&word),
@@ -570,9 +570,9 @@ fn fast_segment<F: WordSink>(
 /// Normalize `input` and hand every pre-token to `f`, in order: runs of
 /// tokens found inside one block through [`WordSink::block_words`], every
 /// other token through [`WordSink::word`]. Normalization is
-/// BertNormalizer's: `clean_text`, CJK padding, accent stripping (NFD, drop
+/// `BertNormalizer`'s: `clean_text`, CJK padding, accent stripping (NFD, drop
 /// non-spacing marks), lowercasing, each gated by its flag. Splitting is
-/// BertPreTokenizer's: whitespace separates, punctuation is isolated.
+/// `BertPreTokenizer`'s: whitespace separates, punctuation is isolated.
 /// Special tokens are matched literally first.
 ///
 /// Input is classified 64 bytes at a time into bitmasks (see `classify`);
@@ -681,7 +681,7 @@ fn scalar_step<F: WordSink>(
         CLASS_PUNCT => {
             w.flush(f);
             // SAFETY: `b` is ASCII.
-            let piece = unsafe { core::str::from_utf8_unchecked(&bytes[i..i + 1]) };
+            let piece = unsafe { core::str::from_utf8_unchecked(&bytes[i..=i]) };
             f.word(piece, WordKind::Normal, phf::hash_key(&[b]));
             i + 1
         }
@@ -757,7 +757,7 @@ fn match_added<F: WordSink>(
 }
 
 /// Accent stripping and lowercasing of one non-ASCII character, each gated
-/// by its flag, then BertPreTokenizer on every resulting character.
+/// by its flag, then `BertPreTokenizer` on every resulting character.
 #[inline(always)]
 fn emit_normalized<F: WordSink>(cfg: &TokenizerConfig, ch: char, w: &mut WordBuf, f: &mut F) {
     if !cfg.strip_accents && !cfg.lowercase {
@@ -769,7 +769,7 @@ fn emit_normalized<F: WordSink>(cfg: &TokenizerConfig, ch: char, w: &mut WordBuf
     }
 }
 
-/// BertPreTokenizer applied to one normalized character: whitespace ends
+/// `BertPreTokenizer` applied to one normalized character: whitespace ends
 /// the word, punctuation is a word of its own.
 #[inline(always)]
 fn emit<F: WordSink>(ch: char, w: &mut WordBuf, f: &mut F) {
@@ -824,7 +824,7 @@ mod tests {
                 // The hash must be exactly what hashing the bytes gives.
                 assert_eq!(hash, phf::hash_key(w.as_bytes()), "{w:?}");
             }
-            v.push((w.to_string(), k))
+            v.push((w.to_string(), k));
         });
         v
     }
@@ -842,8 +842,8 @@ mod tests {
             plain(&BERT, "a]b[c  d.e!"),
             ["a", "]", "b", "[", "c", "d", ".", "e", "!"]
         );
-        assert!(plain(&BERT, "   ").is_empty());
-        assert!(plain(&BERT, "").is_empty());
+        assert_eq!(plain(&BERT, "   "), [] as [std::string::String; 0]);
+        assert_eq!(plain(&BERT, ""), [] as [std::string::String; 0]);
     }
 
     #[test]
@@ -947,7 +947,7 @@ mod tests {
     fn block_words(cfg: &TokenizerConfig, s: &str) -> Vec<(String, WordKind, u64)> {
         let mut v = Vec::new();
         for_each_word(cfg, s, |w: &str, k: WordKind, h: u64| {
-            v.push((w.to_string(), k, h))
+            v.push((w.to_string(), k, h));
         });
         v
     }

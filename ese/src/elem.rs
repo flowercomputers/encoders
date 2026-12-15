@@ -42,7 +42,7 @@ impl Elem for f32 {
 impl Elem for u8 {
     #[inline(always)]
     fn to_f32(self) -> f32 {
-        self as f32
+        f32::from(self)
     }
     type Acc = u16;
     const ZERO: u16 = 0;
@@ -51,18 +51,18 @@ impl Elem for u8 {
     const MAX_BATCH: u32 = 257;
     #[inline(always)]
     fn add(acc: u16, e: u8) -> u16 {
-        acc + e as u16
+        acc + u16::from(e)
     }
     #[inline(always)]
     fn acc_to_f32(acc: u16) -> f32 {
-        acc as f32
+        f32::from(acc)
     }
 }
 
 impl Elem for u16 {
     #[inline(always)]
     fn to_f32(self) -> f32 {
-        self as f32
+        f32::from(self)
     }
     type Acc = u32;
     const ZERO: u32 = 0;
@@ -71,7 +71,7 @@ impl Elem for u16 {
     const MAX_BATCH: u32 = 65537;
     #[inline(always)]
     fn add(acc: u32, e: u16) -> u32 {
-        acc + e as u32
+        acc + u32::from(e)
     }
     #[inline(always)]
     fn acc_to_f32(acc: u32) -> f32 {

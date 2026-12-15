@@ -4,7 +4,7 @@
 //! A key is folded eight bytes at a time (little-endian, the last chunk
 //! zero-padded), one multiply per chunk, and its length is mixed in last, so
 //! a word of up to eight bytes hashes in two multiplies. Hashes of every
-//! prefix of a word, which WordPiece needs when the whole word is not in the
+//! prefix of a word, which `WordPiece` needs when the whole word is not in the
 //! vocabulary, come from [`Hasher`] one byte at a time. The folded key then
 //! picks a bucket, and the bucket's seed is mixed in *after* the fold to pick
 //! the slot. The full seeded value is the slot's verifier.
@@ -84,7 +84,7 @@ pub fn hash_padded(buf: &[u8], len: usize) -> u64 {
 }
 
 /// First byte of the key of an added token that is not part of the
-/// WordPiece vocabulary: the key is this byte followed by the token's text.
+/// `WordPiece` vocabulary: the key is this byte followed by the token's text.
 /// `0xFF` never occurs in UTF-8, so no word or piece of normalized text can
 /// have such a key.
 pub const ADDED_PREFIX: u8 = 0xFF;
@@ -148,10 +148,10 @@ impl Hasher {
 
     #[inline(always)]
     pub const fn hash(&self) -> u64 {
-        let h = if !self.len.is_multiple_of(8) {
-            mix(self.h, self.tail)
-        } else {
+        let h = if self.len.is_multiple_of(8) {
             self.h
+        } else {
+            mix(self.h, self.tail)
         };
         finish(h, self.len)
     }

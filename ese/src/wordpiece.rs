@@ -1,4 +1,4 @@
-//! Greedy longest-match-first WordPiece, feeding rows to the accumulator.
+//! Greedy longest-match-first `WordPiece`, feeding rows to the accumulator.
 
 use core::mem::MaybeUninit;
 
@@ -19,7 +19,7 @@ fn unknown<E: Elem, const D: usize>(
     }
 }
 
-/// Split `word` into WordPiece tokens and add each token's row to `pool`.
+/// Split `word` into `WordPiece` tokens and add each token's row to `pool`.
 /// `lookup(hash)` resolves a key hash (see [`phf`]) to its row and row
 /// exponent. `hash` is the word's key hash as computed by the pre-tokenizer,
 /// which settles the common case of a word that is one vocabulary entry in
@@ -151,7 +151,7 @@ fn segment<E, const D: usize, L>(
         }
         // SAFETY: the first `limit - start` slots were written just above.
         let piece_hashes: &[u64] =
-            unsafe { core::slice::from_raw_parts(local.as_ptr() as *const u64, limit - start) };
+            unsafe { core::slice::from_raw_parts(local.as_ptr().cast::<u64>(), limit - start) };
         let mut end = limit;
         while end > start && !word.is_char_boundary(end) {
             end -= 1;

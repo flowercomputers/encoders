@@ -44,7 +44,7 @@ impl SafeTensors {
                 .as_array()
                 .map(|a| {
                     a.iter()
-                        .filter_map(|v| v.as_u64())
+                        .filter_map(serde_json::Value::as_u64)
                         .map(|v| v as usize)
                         .collect()
                 })
@@ -164,12 +164,12 @@ impl SafeTensors {
             bytes.chunks_exact(esz).map(f).collect()
         };
         let raw = match t.dtype.as_str() {
-            "I32" => read(4, |b| i32::from_le_bytes(b.try_into().unwrap()) as i64),
-            "U32" => read(4, |b| u32::from_le_bytes(b.try_into().unwrap()) as i64),
+            "I32" => read(4, |b| i64::from(i32::from_le_bytes(b.try_into().unwrap()))),
+            "U32" => read(4, |b| i64::from(u32::from_le_bytes(b.try_into().unwrap()))),
             "I64" => read(8, |b| i64::from_le_bytes(b.try_into().unwrap())),
             "U64" => read(8, |b| u64::from_le_bytes(b.try_into().unwrap()) as i64),
-            "I16" => read(2, |b| i16::from_le_bytes(b.try_into().unwrap()) as i64),
-            "U16" => read(2, |b| u16::from_le_bytes(b.try_into().unwrap()) as i64),
+            "I16" => read(2, |b| i64::from(i16::from_le_bytes(b.try_into().unwrap()))),
+            "U16" => read(2, |b| i64::from(u16::from_le_bytes(b.try_into().unwrap()))),
             other => {
                 return Err(Error::UnsupportedTensor(format!(
                     "{} has non-integer dtype {other}",
@@ -199,10 +199,10 @@ fn elem_size(dtype: &str) -> Result<usize, Error> {
 
 fn read_elem(dtype: &str, b: &[u8]) -> f32 {
     match dtype {
-        "I8" => b[0] as i8 as f32,
-        "U8" => b[0] as f32,
+        "I8" => f32::from(b[0] as i8),
+        "U8" => f32::from(b[0]),
         "F16" => f16_to_f32(u16::from_le_bytes(b.try_into().unwrap())),
-        "BF16" => f32::from_bits((u16::from_le_bytes(b.try_into().unwrap()) as u32) << 16),
+        "BF16" => f32::from_bits(u32::from(u16::from_le_bytes(b.try_into().unwrap())) << 16),
         "F32" => f32::from_le_bytes(b.try_into().unwrap()),
         "F64" => f64::from_le_bytes(b.try_into().unwrap()) as f32,
         _ => unreachable!("dtype validated by elem_size"),
@@ -210,9 +210,9 @@ fn read_elem(dtype: &str, b: &[u8]) -> f32 {
 }
 
 fn f16_to_f32(h: u16) -> f32 {
-    let sign = ((h >> 15) & 1) as u32;
-    let exp = ((h >> 10) & 0x1F) as u32;
-    let mant = (h & 0x3FF) as u32;
+    let sign = u32::from((h >> 15) & 1);
+    let exp = u32::from((h >> 10) & 0x1F);
+    let mant = u32::from(h & 0x3FF);
     let (f_exp, f_mant) = match exp {
         0 => {
             if mant == 0 {

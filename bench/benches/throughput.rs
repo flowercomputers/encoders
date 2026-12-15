@@ -5,10 +5,10 @@
 //! `encoders-rayon`, measured over that same batch.
 //!
 //! - `encoders`: `encode` over the whole slice on one thread.
-//! - `tokenize`: the HuggingFace `tokenizers` crate running this model's own
+//! - `tokenize`: the `HuggingFace` `tokenizers` crate running this model's own
 //!   `tokenizer.json`, ids only, no embedding lookup.
 //! - `sha256`: `sha2` with whatever hardware backend the CPU offers (SHA-NI,
-//!   ARMv8 crypto extensions).
+//!   `ARMv8` crypto extensions).
 //! - `sha256_soft`: `sha2` 0.10 with `force-soft`, portable code only.
 //! - `gzip`: `flate2` at the default level, sentences streamed newline-separated
 //!   through one encoder into a sink (one gzip member per sentence would mostly

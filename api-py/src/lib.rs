@@ -4,7 +4,7 @@ use pyo3::prelude::*;
 /// Embed a string or a list of strings. Returns a float32 array of shape
 /// `(len(texts), DIMENSIONS)`; a single string gives one row.
 #[pyfunction]
-fn encode<'py>(py: Python<'py>, texts: Py<PyAny>) -> Bound<'py, numpy::PyArray2<f32>> {
+fn encode(py: Python<'_>, texts: Py<PyAny>) -> Bound<'_, numpy::PyArray2<f32>> {
     let texts: Vec<String> = if let Ok(s) = texts.extract::<String>(py) {
         vec![s]
     } else {

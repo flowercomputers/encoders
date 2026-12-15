@@ -153,7 +153,7 @@ fn exception(c: char) -> (u32, u32) {
     (s, l)
 }
 
-/// `c` after BertNormalizer's per-character steps: NFD with nonspacing
+/// `c` after `BertNormalizer`'s per-character steps: NFD with nonspacing
 /// marks dropped if `strip_accents`, then `char::to_lowercase` of each
 /// resulting character if `lowercase`.
 #[inline(always)]

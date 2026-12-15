@@ -94,8 +94,8 @@ fn every_code_point_matches_the_reference_crates() {
 fn cjk_ranges() {
     assert!(class_of('你') & class::CJK != 0);
     assert!(class_of('\u{F900}') & class::CJK != 0);
-    assert!(class_of('a') & class::CJK == 0);
-    assert!(class_of('\u{3000}') & class::CJK == 0);
+    assert_eq!(class_of('a') & class::CJK, 0);
+    assert_eq!(class_of('\u{3000}') & class::CJK, 0);
 }
 
 #[test]

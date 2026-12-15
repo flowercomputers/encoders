@@ -82,7 +82,7 @@ fn build_sized(keys: &[&[u8]], table_size: usize) -> Result<Option<Phf>, Error> 
         loop {
             let seed = i | 1;
             i += 1;
-            if seed > u16::MAX as u32 {
+            if seed > u32::from(u16::MAX) {
                 return Ok(None);
             }
             trial.clear();
@@ -131,7 +131,7 @@ mod tests {
     #[test]
     fn every_key_resolves_to_itself() {
         let owned: Vec<String> = (0..5000).map(|i| format!("tok{i}")).collect();
-        let keys: Vec<&[u8]> = owned.iter().map(|s| s.as_bytes()).collect();
+        let keys: Vec<&[u8]> = owned.iter().map(std::string::String::as_bytes).collect();
         let p = build(&keys).unwrap();
         for (i, k) in keys.iter().enumerate() {
             assert_eq!(lookup(&p, k), Some(i));
@@ -156,7 +156,7 @@ mod tests {
         for i in 0..60_000 {
             owned.push(format!("w{i}"));
         }
-        let keys: Vec<&[u8]> = owned.iter().map(|s| s.as_bytes()).collect();
+        let keys: Vec<&[u8]> = owned.iter().map(std::string::String::as_bytes).collect();
         let set: std::collections::HashSet<&[u8]> = keys.iter().copied().collect();
         let p = build(&keys).unwrap();
         let mut state = 0x9E3779B97F4A7C15u64;

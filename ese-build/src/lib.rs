@@ -229,7 +229,7 @@ impl Builder {
     /// only the native width means truncation is unsupported; `None` (the
     /// default) means unknown. Emitted as `TRUNCATION_POINTS`.
     pub fn truncation_points(mut self, points: Option<&[usize]>) -> Self {
-        self.truncation = points.map(|p| p.to_vec());
+        self.truncation = points.map(<[usize]>::to_vec);
         self
     }
 
@@ -376,7 +376,7 @@ impl Builder {
 
         let embedded_bytes = ["weights.bin", "verify.bin", "seeds.bin"]
             .iter()
-            .map(|f| fs::metadata(out_dir.join(f)).map(|m| m.len()).unwrap_or(0))
+            .map(|f| fs::metadata(out_dir.join(f)).map_or(0, |m| m.len()))
             .sum();
 
         Ok(Summary {
@@ -409,30 +409,27 @@ impl Builder {
                 "requested {d} dimensions but the model has {native}"
             )));
         }
-        match &self.truncation {
-            Some(points) => {
-                if points.contains(&d) {
-                    Ok(d)
-                } else {
-                    let supported: Vec<usize> =
-                        points.iter().copied().filter(|&p| p < native).collect();
-                    Err(Error::Invalid(if supported.is_empty() {
-                        format!(
-                            "requested {d} dimensions but the model is not Matryoshka-trained and only supports its native {native}"
-                        )
-                    } else {
-                        format!(
-                            "requested {d} dimensions but the model was only trained at {supported:?} below its native {native}"
-                        )
-                    }))
-                }
-            }
-            None => {
-                println!(
-                    "cargo:warning=ese-build: truncating {native}-dimensional embeddings to {d}; this is only sound for Matryoshka-trained models"
-                );
+        if let Some(points) = &self.truncation {
+            if points.contains(&d) {
                 Ok(d)
+            } else {
+                let supported: Vec<usize> =
+                    points.iter().copied().filter(|&p| p < native).collect();
+                Err(Error::Invalid(if supported.is_empty() {
+                    format!(
+                        "requested {d} dimensions but the model is not Matryoshka-trained and only supports its native {native}"
+                    )
+                } else {
+                    format!(
+                        "requested {d} dimensions but the model was only trained at {supported:?} below its native {native}"
+                    )
+                }))
             }
+        } else {
+            println!(
+                "cargo:warning=ese-build: truncating {native}-dimensional embeddings to {d}; this is only sound for Matryoshka-trained models"
+            );
+            Ok(d)
         }
     }
 }

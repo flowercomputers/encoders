@@ -98,7 +98,7 @@ pub struct TokenizerConfig {
     pub subword_prefix: &'static str,
     pub max_word_len: usize,
     /// Length in bytes of the longest vocabulary entry (without the
-    /// subword prefix). WordPiece never tries a longer piece.
+    /// subword prefix). `WordPiece` never tries a longer piece.
     pub max_token_bytes: usize,
     /// Special added tokens (`[CLS]`, `[SEP]`, ...). Like the `tokenizers`
     /// crate, these are matched literally on the raw input, before
@@ -152,7 +152,7 @@ pub fn encode_into<E, const D: usize, L>(
     L: Fn(u64) -> Option<(&'static [E; D], u8)>,
 {
     // SAFETY: same layout; only initialized values are written.
-    let slot = unsafe { &mut *(out as *mut [f32; D] as *mut MaybeUninit<[f32; D]>) };
+    let slot = unsafe { &mut *std::ptr::from_mut::<[f32; D]>(out).cast::<MaybeUninit<[f32; D]>>() };
     encode_uninit(params, lookup, text, slot);
 }
 
@@ -186,7 +186,7 @@ pub fn encode_uninit<E, const D: usize, L>(
     pool.finish_into(out, params.quant_min, params.quant_scale, params.normalize);
 }
 
-/// Feeds pre-tokens to WordPiece and the accumulator.
+/// Feeds pre-tokens to `WordPiece` and the accumulator.
 struct Sink<'a, E: Elem, const D: usize, L> {
     cfg: &'a TokenizerConfig,
     lookup: &'a L,
@@ -294,7 +294,7 @@ fn uninit_vec<const D: usize>(n: usize) -> Vec<MaybeUninit<[f32; D]>> {
 unsafe fn assume_init_vec<const D: usize>(v: Vec<MaybeUninit<[f32; D]>>) -> Vec<[f32; D]> {
     let mut v = core::mem::ManuallyDrop::new(v);
     // SAFETY: same layout and allocation; the caller guarantees initialization.
-    unsafe { Vec::from_raw_parts(v.as_mut_ptr() as *mut [f32; D], v.len(), v.capacity()) }
+    unsafe { Vec::from_raw_parts(v.as_mut_ptr().cast::<[f32; D]>(), v.len(), v.capacity()) }
 }
 
 /// Encode a batch of texts into uninitialized caller-provided storage, one
@@ -409,7 +409,7 @@ pub fn encode_batch_into<E, const D: usize, L, S>(
 fn as_uninit<const D: usize>(out: &mut [[f32; D]]) -> &mut [MaybeUninit<[f32; D]>] {
     // SAFETY: same layout; the batch encoders only ever write whole,
     // initialized embeddings through it.
-    unsafe { &mut *(out as *mut [[f32; D]] as *mut [MaybeUninit<[f32; D]>]) }
+    unsafe { &mut *(std::ptr::from_mut::<[[f32; D]]>(out) as *mut [MaybeUninit<[f32; D]>]) }
 }
 
 /// Encode a batch of texts, in parallel when the `rayon` feature is on and

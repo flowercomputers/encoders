@@ -61,7 +61,7 @@ fn sum_block<E: Elem, const D: usize, const B: usize>(rows: &[&[E; D]], off: usi
     let mut acc = [E::ZERO; B];
     for row in rows {
         // SAFETY: the caller keeps `off + B <= D`.
-        let r: &[E; B] = unsafe { &*(row.as_ptr().add(off) as *const [E; B]) };
+        let r: &[E; B] = unsafe { &*row.as_ptr().add(off).cast::<[E; B]>() };
         for j in 0..B {
             acc[j] = E::add(acc[j], r[j]);
         }
@@ -153,7 +153,7 @@ impl<E: Elem, const D: usize> Accumulator<E, D> {
     #[inline(always)]
     fn pending(&self) -> &[&'static [E; D]] {
         // SAFETY: `pending[..npending]` has been written by `add`.
-        unsafe { core::slice::from_raw_parts(self.pending.as_ptr() as *const _, self.npending) }
+        unsafe { core::slice::from_raw_parts(self.pending.as_ptr().cast(), self.npending) }
     }
 
     #[inline(always)]
@@ -192,8 +192,8 @@ impl<E: Elem, const D: usize> Accumulator<E, D> {
         } = self;
         // SAFETY: `pending[..npending]` has been written by `add`.
         let rows: &[&'static [E; D]] =
-            unsafe { core::slice::from_raw_parts(pending.as_ptr() as *const _, *npending) };
-        let out = sum.as_mut_ptr() as *mut f32;
+            unsafe { core::slice::from_raw_parts(pending.as_ptr().cast(), *npending) };
+        let out = sum.as_mut_ptr().cast::<f32>();
         if *started {
             sum_rows(rows, |off, s| {
                 for (j, v) in s.iter().enumerate() {
@@ -232,7 +232,7 @@ impl<E: Elem, const D: usize> Accumulator<E, D> {
         // Weight carried by the per-column `min`: 1 per plain row, 2^-exp
         // per boosted row.
         let weight_sum = (self.count - self.boosted) as f32 + self.boosted_weight;
-        let o = out.as_mut_ptr() as *mut f32;
+        let o = out.as_mut_ptr().cast::<f32>();
         // Sum of squares for normalization, accumulated in the same pass in
         // eight independent lanes (a serial chain costs ~180 ns for 256
         // lanes).
